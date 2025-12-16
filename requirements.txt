@@ -1,0 +1,10 @@
+Flask
+gunicorn
+flask_cors
+requests
+lxml
+yarl
+json
+base64
+sqlite3
+numpy
