@@ -14,19 +14,19 @@ import numpy as np
 app = Flask(__name__)
 CORS(app)
 
-etagfile='versions.json'
+hashfile = 'versions.json'
 
-def get_stored_etags():
-    if os.path.exists(etagfile):
-        with open(etagfile, 'r') as file:
+def get_stored_hashes():
+    if os.path.exists(hashfile):
+        with open(hashfile, 'r') as file:
             return json.load(file)
     return {}
 
-def save_etag(filename, etagfile):
-    etags = get_stored_etags()
-    etags[filename] = etagfile
-    with open(etagfile, 'w') as f:
-        json.dump(etags, f)
+def save_hash(filename, hashvalue):
+    hashes = get_stored_hashes()
+    hashes[filename] = hashvalue
+    with open(hashfile, 'w') as file:
+        json.dump(hashes, file)
 
 half2full = dict((i, i + 0xFEE0) for i in range(0x21, 0x7F))
 
@@ -76,10 +76,6 @@ def convert():
     session.mount('http://', HTTPAdapter(max_retries=retries))
     session.mount('https://', HTTPAdapter(max_retries=retries))
 
-    try:
-        page = session.get(url)
-    except:
-        return jsonify({"result": 'Enter a valid URL.'})
     page = session.get(url)
     tree = html.fromstring(page.content)
 
@@ -87,7 +83,7 @@ def convert():
         def extract_ids(section):
             ids = tree.xpath(f'//table[@id="{section}"]//input[@class="link_value"]/@value')
             return [i.strip() for i in ids]
-          
+
         idmon = extract_ids("monster_list")
         idspell = extract_ids("spell_list")
         idtrap = extract_ids("trap_list")
@@ -130,21 +126,25 @@ def convert():
         return jsonify({"result": text_output[:-2]})
 
     else:
-        urls = {
-            'cards-rush.cdb': 'https://github.com/ProjectIgnis/BabelCDB/raw/refs/heads/master/cards-rush.cdb',
-            'prerelease-cards-rush.cdb': 'https://github.com/ProjectIgnis/BabelCDB/raw/refs/heads/master/prerelease-cards-rush.cdb'
+        api_urls = {
+            'cards-rush.cdb': 'https://api.github.com/repos/ProjectIgnis/BabelCDB/contents/cards-rush.cdb',
+            'prerelease-cards-rush.cdb': 'https://api.github.com/repos/ProjectIgnis/BabelCDB/contents/prerelease-cards-rush.cdb'
         }
-        stored_etags = get_stored_etags()
-        for filename, url in urls.items():
-            head = session.head(url)
-            remote_etag = head.headers.get('ETag')
-            if not os.path.exists(filename) or stored_etags.get(filename) != remote_etag:
-                cdb = session.get(url)
-                with open(filename, 'wb') as file:
-                    file.write(cdb.content)
-                save_etag(filename, remote_etag)
-        sql = sqlite3.connect(rushcdb)
-        presql = sqlite3.connect(precdb)
+        for filename, api_url in api_urls.items():
+            res = session.get(api_url)
+            if res.status_code == 200:
+                metadata = res.json()
+                remote_sha = metadata.get('sha')
+                download_url = metadata.get('download_url')
+                stored_hashes = get_stored_hashes()
+                if not os.path.exists(filename) or stored_hashes.get(filename) != remote_sha:
+                    file_res = session.get(download_url)
+                    with open(filename, 'wb') as f:
+                        f.write(file_res.content)
+                    save_hash(filename, remote_sha)
+
+        sql = sqlite3.connect('cards-rush.cdb')
+        presql = sqlite3.connect('prerelease-cards-rush.cdb')
         cur = sql.cursor()
         precur = presql.cursor()
 
@@ -154,6 +154,8 @@ def convert():
             for card in decklist[section]:
                 cardids[section] += [getid(card[0], card[1], cur, precur, edoerror)] * int(card[0])
 
+        sql.close()
+        presql.close()
         main = np.array(cardids['Main Deck'], dtype=np.uint32)
         extra = np.array(cardids['Extra Deck'], dtype=np.uint32)
         side = np.array(cardids['Side Deck'], dtype=np.uint32)
@@ -169,4 +171,4 @@ def convert():
         return jsonify({"result": ydke})
 
 if __name__ == '__main__':
-    app.run(debug=True)
+    app.run(host='0.0.0.0', port=5000, debug=False)
